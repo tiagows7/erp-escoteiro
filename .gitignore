@@ -38,7 +38,8 @@ supabase/.temp/
 .vercel
 .env*.local
 
-# Credenciais PIX Ef locais (nunca versionar)
+# Credenciais PIX Efï¿½ locais (nunca versionar)
 certificado efy/
 *.p12
 *.pfx
+.env*

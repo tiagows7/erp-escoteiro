@@ -1,6 +1,48 @@
 import { supabase } from '@/lib/supabase'
 import type { AcaoEntreAmigosFaixa } from '@/types/database'
 
+/** O PostgREST do Supabase devolve no máximo 1000 linhas por pedido. */
+const PAGE_SIZE = 1000
+
+type PageResult<T> = {
+  data: T[] | null
+  error: { message: string } | null
+}
+
+/** Busca todas as páginas. Sem isso, a contagem por associado ignora o que passa de 1000. */
+export async function fetchAllPages<T>(
+  loadPage: (from: number, to: number) => PromiseLike<PageResult<T>>,
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const all: T[] = []
+  let from = 0
+  for (;;) {
+    const { data, error } = await loadPage(from, from + PAGE_SIZE - 1)
+    if (error) return { data: [], error }
+    const rows = data ?? []
+    all.push(...rows)
+    if (rows.length < PAGE_SIZE) return { data: all, error: null }
+    from += PAGE_SIZE
+  }
+}
+
+/** Quantos números da faixa já constam como vendidos. */
+export function contarVendidosNaFaixa(
+  ini: number,
+  fim: number,
+  vendidos: Set<number>,
+): number {
+  const inicio = Number(ini)
+  const final = Number(fim)
+  if (!Number.isFinite(inicio) || !Number.isFinite(final) || final < inicio) {
+    return 0
+  }
+  let total = 0
+  for (let n = inicio; n <= final; n += 1) {
+    if (vendidos.has(n)) total += 1
+  }
+  return total
+}
+
 /** Faixas se sobrepõem (inclusive). */
 export function faixasSobrepoem(
   aIni: number,

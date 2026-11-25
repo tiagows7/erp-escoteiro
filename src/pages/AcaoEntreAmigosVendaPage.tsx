@@ -12,7 +12,9 @@ import {
 } from '@/components/AcaoNumerosImpressos'
 import { PixSicrediPublicCheckoutModal } from '@/components/PixSicrediPublicCheckoutModal'
 import {
+  contarVendidosNaFaixa,
   executarSorteioAcao,
+  fetchAllPages,
   formatDateBR,
   isAcaoVendasBloqueadas,
   numerosDaFaixa,
@@ -179,14 +181,17 @@ export function AcaoEntreAmigosVendaPage() {
               .select('secao_id, nome')
               .eq('empresa_id', empresaId)
           : Promise.resolve({ data: null, error: null }),
-        supabase
-          .from('acao_entre_amigos_venda')
-          .select(
-            'venda_id, empresa_id, acao_id, numero, comprador_nome, comprador_telefone, valor, forma_pagamento, associado_vendedor_id, vendido_por, vendido_em, created_at, associados!associado_vendedor_id(nome, registro_provisorio)',
-          )
-          .eq('acao_id', acaoId)
-          .eq('empresa_id', empresaId)
-          .order('numero'),
+        fetchAllPages((from, to) =>
+          supabase
+            .from('acao_entre_amigos_venda')
+            .select(
+              'venda_id, empresa_id, acao_id, numero, comprador_nome, comprador_telefone, valor, forma_pagamento, associado_vendedor_id, vendido_por, vendido_em, created_at, associados!associado_vendedor_id(nome, registro_provisorio)',
+            )
+            .eq('acao_id', acaoId)
+            .eq('empresa_id', empresaId)
+            .order('venda_id')
+            .range(from, to),
+        ),
       ])
 
     if (acaoRes.error || !acaoRes.data) {
@@ -229,9 +234,11 @@ export function AcaoEntreAmigosVendaPage() {
       }
     >).map((row) => ({
       ...row,
+      numero: Number(row.numero),
       associado_nome: row.associados?.nome ?? null,
       registro_provisorio: row.associados?.registro_provisorio === true,
     }))
+    vendasRows.sort((a, b) => a.numero - b.numero)
 
     if (!associadoLogin) {
       if (faixasStaffRes.error) {
@@ -260,11 +267,10 @@ export function AcaoEntreAmigosVendaPage() {
           }
         >
       ).map((row) => {
-        const total = row.numero_final - row.numero_inicial + 1
-        let vendidosCount = 0
-        for (let n = row.numero_inicial; n <= row.numero_final; n += 1) {
-          if (vendidosSet.has(n)) vendidosCount += 1
-        }
+        const ini = Number(row.numero_inicial)
+        const fim = Number(row.numero_final)
+        const total = fim - ini + 1
+        const vendidosCount = contarVendidosNaFaixa(ini, fim, vendidosSet)
         const assoc = row.associados
         return {
           ...row,

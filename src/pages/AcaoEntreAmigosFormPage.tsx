@@ -21,8 +21,10 @@ import {
 import { AcaoSorteioModal } from '@/components/AcaoSorteioModal'
 import { DocumentosLinks } from '@/components/DocumentosLinks'
 import {
+  contarVendidosNaFaixa,
   faixaConflitaComOutras,
   faixaDentroDaAcao,
+  fetchAllPages,
   planejarFaixasAutomaticas,
   formatDateBR,
   executarSorteioAcao,
@@ -289,15 +291,22 @@ export function AcaoEntreAmigosFormPage() {
         .eq('acao_id', acaoId)
         .eq('empresa_id', empresaId!)
         .order('numero_inicial'),
-      supabase
-        .from('acao_entre_amigos_venda')
-        .select('numero')
-        .eq('acao_id', acaoId)
-        .eq('empresa_id', empresaId!),
+      fetchAllPages<{ numero: number }>((from, to) =>
+        supabase
+          .from('acao_entre_amigos_venda')
+          .select('numero')
+          .eq('acao_id', acaoId)
+          .eq('empresa_id', empresaId!)
+          .order('venda_id')
+          .range(from, to),
+      ),
     ])
 
     if (faixasRes.error) {
       setFaixaError(faixasRes.error.message)
+      setFaixas([])
+    } else if (vendasRes.error) {
+      setFaixaError(vendasRes.error.message)
       setFaixas([])
     } else {
       setFaixaError(null)
@@ -308,7 +317,7 @@ export function AcaoEntreAmigosFormPage() {
     )
     setQtdeVendidos(vendidosSet.size)
 
-    if (faixasRes.error) return
+    if (faixasRes.error || vendasRes.error) return
 
     setFaixas(
       ((faixasRes.data ?? []) as unknown as Array<
@@ -319,10 +328,11 @@ export function AcaoEntreAmigosFormPage() {
           } | null
         }
       >).map((row) => {
-        let vendidos = 0
-        for (let n = row.numero_inicial; n <= row.numero_final; n += 1) {
-          if (vendidosSet.has(n)) vendidos += 1
-        }
+        const vendidos = contarVendidosNaFaixa(
+          row.numero_inicial,
+          row.numero_final,
+          vendidosSet,
+        )
         return {
           ...row,
           associado_nome:
