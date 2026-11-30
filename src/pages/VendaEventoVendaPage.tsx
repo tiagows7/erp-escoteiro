@@ -19,6 +19,7 @@ import type { PixPublicEventoInput } from '@/lib/pixSicrediPublic'
 import {
   comprarConvitesEvento,
   ensureMeuLinkEvento,
+  labelFormaPagamentoEvento,
   labelRamoStaffConvite,
   normalizeInfosExtra,
   normalizeRestricoesAlimentares,
@@ -28,6 +29,7 @@ import {
   totalConvitesEvento,
   type RamoStaffChoice,
 } from '@/lib/vendaEventos'
+import { fetchAllPages } from '@/lib/acaoEntreAmigos'
 import { isEncerrado } from '@/lib/encerrado'
 import { linkPublicoVendaEvento } from '@/lib/vendaEventosPublic'
 import { isAssociadoLogin } from '@/lib/roles'
@@ -216,7 +218,7 @@ export function VendaEventoVendaPage() {
     setLoading(true)
     setError(null)
 
-    const [eventoRes, convitesRes, tiposRes] = await Promise.all([
+    const [eventoRes, convitesRes, tiposRes, comprasRes] = await Promise.all([
       supabase
         .from('venda_eventos')
         .select(
@@ -243,6 +245,18 @@ export function VendaEventoVendaPage() {
         .eq('ativo', true)
         .order('ordem')
         .order('tipo_id'),
+      fetchAllPages<{
+        compra_id: number
+        forma_pagamento: VendaEventoFormaPagamento | null
+      }>((from, to) =>
+        supabase
+          .from('venda_evento_compra')
+          .select('compra_id, forma_pagamento')
+          .eq('evento_id', eventoId)
+          .eq('empresa_id', empresaId)
+          .order('compra_id')
+          .range(from, to),
+      ),
     ])
 
     if (eventoRes.error || !eventoRes.data) {
@@ -260,8 +274,25 @@ export function VendaEventoVendaPage() {
       return
     }
 
+    if (comprasRes.error) {
+      setError(comprasRes.error.message)
+      setLoading(false)
+      return
+    }
+
     setEvento(eventoRes.data as VendaEvento)
-    setConvites((convitesRes.data ?? []) as VendaEventoConvite[])
+    const formaPorCompra = new Map(
+      (comprasRes.data ?? []).map((compra) => [
+        compra.compra_id,
+        compra.forma_pagamento,
+      ]),
+    )
+    setConvites(
+      ((convitesRes.data ?? []) as VendaEventoConvite[]).map((convite) => ({
+        ...convite,
+        forma_pagamento: formaPorCompra.get(convite.compra_id) ?? null,
+      })),
+    )
     const tiposLoaded = (tiposRes.data ?? []) as VendaEventoTipo[]
     if (tiposLoaded.length > 0) {
       setTipos(tiposLoaded)
@@ -1548,6 +1579,7 @@ export function VendaEventoVendaPage() {
                     <th>Nº</th>
                     <th>Nome</th>
                     <th>Tipo</th>
+                    <th>Pagamento</th>
                     <th>Restrição</th>
                     {evento?.pedir_participacao ? (
                       <th>Atividades</th>
@@ -1623,6 +1655,7 @@ export function VendaEventoVendaPage() {
                               }`
                             : '—'}
                         </td>
+                        <td>{labelFormaPagamentoEvento(c.forma_pagamento)}</td>
                         <td>
                           {(c.restricao_alimentar ?? '').trim() || '—'}
                         </td>

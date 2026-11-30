@@ -505,6 +505,8 @@ export type VendaEventoConvite = {
   convidado_ramo?: number | null
   eh_staff?: boolean | null
   info_extra?: string | null
+  /** Vem da compra (venda_evento_compra), não é coluna do convite. */
+  forma_pagamento?: VendaEventoFormaPagamento | null
   ativo: boolean
   created_at: string | null
 }

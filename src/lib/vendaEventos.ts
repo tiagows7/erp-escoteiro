@@ -1,6 +1,25 @@
 import { supabase } from '@/lib/supabase'
 import type { VendaEventoFormaPagamento } from '@/types/database'
 
+export function labelFormaPagamentoEvento(
+  forma: string | null | undefined,
+): string {
+  switch (forma) {
+    case 'dinheiro':
+      return 'Dinheiro'
+    case 'pix':
+      return 'PIX online'
+    case 'pix_direto':
+      return 'PIX direto'
+    case 'infinitepay':
+      return 'Cartão'
+    case 'em_aberto':
+      return 'Em aberto'
+    default:
+      return '—'
+  }
+}
+
 export function totalConvitesEvento(
   numeroInicial: number,
   numeroFinal: number,
