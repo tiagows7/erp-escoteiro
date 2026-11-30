@@ -846,6 +846,20 @@ function generateTxid(): string {
   return out.slice(0, 32)
 }
 
+/** Mesmo txid por 10 min: o iPhone (WhatsApp) dispara o POST duas vezes. */
+async function txidEstavel(seed: string): Promise<string> {
+  const bucket = Math.floor(Date.now() / (10 * 60 * 1000))
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`${seed}|${bucket}`),
+  )
+  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const bytes = new Uint8Array(digest)
+  let out = 'erp'
+  for (let i = 0; i < 26; i++) out += chars[bytes[i] % chars.length]
+  return out.slice(0, 32)
+}
+
 function money2(value: number): string {
   return Number(value).toFixed(2)
 }
@@ -1076,14 +1090,16 @@ async function createCob(
     expiracao?: number
   },
 ) {
-  // Antes, e no máximo a cada 30 min: em paralelo com o PUT o gateway
-  // Sicredi responde "serviço não está disponível".
-  try {
-    await ensureSicrediWebhook(cfg)
-  } catch (e) {
+  const created = await withSicrediRetry(() => createCobOnce(cfg, input))
+  // Depois do PUT, para não segurar o iPhone nem abrir dois mTLS juntos.
+  const webhook = ensureSicrediWebhook(cfg).catch((e) => {
     console.error('ensureSicrediWebhook', cfg.source, e)
-  }
-  return withSicrediRetry(() => createCobOnce(cfg, input))
+  })
+  const runtime = (globalThis as {
+    EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void }
+  }).EdgeRuntime
+  if (runtime?.waitUntil) runtime.waitUntil(webhook)
+  return created
 }
 
 async function createCobOnce(
@@ -2637,12 +2653,50 @@ Deno.serve(async (req) => {
         ).toISOString()
         const { data: reservadas } = await admin
           .from('pix_cobrancas')
-          .select('numeros')
+          .select(
+            'id, txid, status, valor, pix_copia_e_cola, location, descricao, created_at, numeros, comprador_telefone, link_token',
+          )
           .eq('acao_id', faixa.acao_id)
           .eq('tipo', 'acao_entre_amigos')
           .is('baixado_em', null)
           .in('status', ['ATIVA', 'CRIADA', 'CONCLUIDA'])
           .gte('created_at', reservaDesde)
+
+        const foneDigitos = fone.replace(/\D/g, '')
+        const coberta = (reservadas ?? []).find((row) => {
+          const nums = (Array.isArray(row.numeros) ? row.numeros : [])
+            .map((n) => Number(n))
+            .filter((n) => Number.isFinite(n))
+            .sort((a, b) => a - b)
+          const mesmos =
+            nums.length === numeros.length &&
+            nums.every((n, i) => n === numeros[i])
+          const tel = String(row.comprador_telefone ?? '').replace(/\D/g, '')
+          const copia = String(row.pix_copia_e_cola ?? '').trim()
+          return (
+            mesmos &&
+            tel.length > 0 &&
+            tel === foneDigitos &&
+            String(row.link_token ?? '') === token &&
+            copia.length > 0
+          )
+        })
+        if (coberta) {
+          return json({
+            ok: true,
+            configured: true,
+            cobranca: {
+              id: coberta.id,
+              txid: coberta.txid,
+              status: coberta.status,
+              valor: coberta.valor,
+              pix_copia_e_cola: coberta.pix_copia_e_cola,
+              location: coberta.location,
+              descricao: coberta.descricao,
+              created_at: coberta.created_at,
+            },
+          })
+        }
 
         const reservados = new Set<number>()
         for (const cobReserva of reservadas ?? []) {
@@ -2702,7 +2756,9 @@ Deno.serve(async (req) => {
         }
 
         const cfg = resolved.cfg
-        const txid = generateTxid()
+        const txid = await txidEstavel(
+          `acao|${token}|${numeros.join(',')}|${valor.toFixed(2)}`,
+        )
         const descricao =
           body.descricao?.trim() ||
           `${acao.nome} · nº ${numeros.join(', ')}`
@@ -2740,6 +2796,22 @@ Deno.serve(async (req) => {
           .single()
 
         if (insertError || !row) {
+          if (insertError?.code === '23505') {
+            const { data: existing } = await admin
+              .from('pix_cobrancas')
+              .select(
+                'id, txid, status, valor, pix_copia_e_cola, location, descricao, created_at',
+              )
+              .eq('txid', cobRes.txid ?? txid)
+              .maybeSingle()
+            if (existing?.pix_copia_e_cola) {
+              return json({
+                ok: true,
+                configured: true,
+                cobranca: existing,
+              })
+            }
+          }
           return json(
             { error: insertError?.message ?? 'Falha ao salvar cobrança.' },
             400,

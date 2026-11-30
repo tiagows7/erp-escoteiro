@@ -4262,10 +4262,25 @@ table.data .badge {
   z-index: 90;
   display: grid;
   place-items: center;
-  padding: 1rem;
+  padding:
+    max(1rem, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
   background: rgba(8, 18, 36, 0.48);
-  backdrop-filter: blur(4px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   animation: toastIn 160ms ease;
+}
+
+/* blur no overlay trava o WebKit do iPhone, sobretudo dentro do WhatsApp */
+@supports (-webkit-touch-callout: none) {
+  .public-rifa-page .input,
+  .public-rifa-page .select,
+  .public-rifa-page textarea.input {
+    font-size: 16px;
+  }
 }
 
 .confirm-dialog {
@@ -4324,6 +4339,11 @@ table.data .badge {
 
 .pix-sicredi-modal {
   width: min(32rem, 100%);
+  max-height: calc(
+    100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+  );
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   text-align: left;
 }
 

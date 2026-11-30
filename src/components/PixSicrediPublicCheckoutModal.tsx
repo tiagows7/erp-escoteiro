@@ -43,6 +43,7 @@ export function PixSicrediPublicCheckoutModal({
   const readyKeyRef = useRef<string | null>(null)
   const paidNotified = useRef(false)
   const onPaidRef = useRef(onPaid)
+  const deliverRef = useRef<(created: Awaited<ReturnType<typeof createPixSicrediPublic>>) => void>(() => {})
   onPaidRef.current = onPaid
 
   useEffect(() => {
@@ -59,11 +60,27 @@ export function PixSicrediPublicCheckoutModal({
     }
 
     const key = pixPublicPaymentKey(input)
-    if (readyKeyRef.current === key) return
-    if (sessionKeyRef.current === key) return
+    let alive = true
+    deliverRef.current = (created) => {
+      if (!alive) return
+      if (!created.ok) {
+        readyKeyRef.current = key
+        setPhase('error')
+        setMessage(created.error)
+        return
+      }
+      readyKeyRef.current = key
+      setCobranca(created.cobranca)
+      setPhase('waiting')
+    }
+
+    if (readyKeyRef.current === key || sessionKeyRef.current === key) {
+      return () => {
+        alive = false
+      }
+    }
     sessionKeyRef.current = key
 
-    let cancelled = false
     void (async () => {
       setPhase('creating')
       setMessage(null)
@@ -72,37 +89,21 @@ export function PixSicrediPublicCheckoutModal({
 
       let created = await createPixSicrediPublic(input)
       if (
-        !cancelled &&
+        sessionKeyRef.current === key &&
         !created.ok &&
         pixErroTemporario(created.error)
       ) {
         await new Promise((resolve) => setTimeout(resolve, 900))
-        if (!cancelled) created = await createPixSicrediPublic(input)
-      }
-      if (cancelled) {
-        if (sessionKeyRef.current === key && readyKeyRef.current !== key) {
-          sessionKeyRef.current = null
+        if (sessionKeyRef.current === key) {
+          created = await createPixSicrediPublic(input)
         }
-        return
       }
-
-      if (!created.ok) {
-        readyKeyRef.current = key
-        setPhase('error')
-        setMessage(created.error)
-        return
-      }
-
-      readyKeyRef.current = key
-      setCobranca(created.cobranca)
-      setPhase('waiting')
+      if (sessionKeyRef.current !== key) return
+      deliverRef.current(created)
     })()
 
     return () => {
-      cancelled = true
-      if (readyKeyRef.current !== key && sessionKeyRef.current === key) {
-        sessionKeyRef.current = null
-      }
+      alive = false
     }
   }, [open, input])
 
@@ -183,12 +184,30 @@ export function PixSicrediPublicCheckoutModal({
   async function copyPix() {
     const code = cobranca?.pix_copia_e_cola
     if (!code) return
-    try {
-      await navigator.clipboard.writeText(code)
+    const markCopied = () => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
+    }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('sem clipboard')
+      await navigator.clipboard.writeText(code)
+      markCopied()
     } catch {
-      setMessage('Não foi possível copiar o código PIX.')
+      const area = document.getElementById('pix-copia-cola')
+      if (area instanceof HTMLTextAreaElement) {
+        area.focus()
+        area.select()
+        area.setSelectionRange(0, code.length)
+        try {
+          if (document.execCommand('copy')) {
+            markCopied()
+            return
+          }
+        } catch {
+          /* iPhone / WhatsApp */
+        }
+      }
+      setMessage('Segure o código acima e escolha Copiar.')
     }
   }
 
@@ -256,6 +275,7 @@ export function PixSicrediPublicCheckoutModal({
             {cobranca.pix_copia_e_cola ? (
               <div className="pix-sicredi-copia">
                 <textarea
+                  id="pix-copia-cola"
                   className="input"
                   readOnly
                   rows={3}
