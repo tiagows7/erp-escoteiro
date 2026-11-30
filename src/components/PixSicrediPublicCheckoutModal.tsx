@@ -5,6 +5,7 @@ import type { PixCobrancaResumo } from '@/lib/pixSicredi'
 import {
   checkPixSicrediPublicStatus,
   createPixSicrediPublic,
+  pixErroTemporario,
   pixPublicPaymentKey,
   type EventoConvitePagoPublic,
   type PixPublicInput,
@@ -69,7 +70,15 @@ export function PixSicrediPublicCheckoutModal({
       setCobranca(null)
       setQrDataUrl(null)
 
-      const created = await createPixSicrediPublic(input)
+      let created = await createPixSicrediPublic(input)
+      if (
+        !cancelled &&
+        !created.ok &&
+        pixErroTemporario(created.error)
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 900))
+        if (!cancelled) created = await createPixSicrediPublic(input)
+      }
       if (cancelled) {
         if (sessionKeyRef.current === key && readyKeyRef.current !== key) {
           sessionKeyRef.current = null

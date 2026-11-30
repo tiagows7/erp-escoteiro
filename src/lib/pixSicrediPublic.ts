@@ -107,12 +107,41 @@ export function pixPublicPaymentKey(input: PixPublicInput): string {
   ].join('|')
 }
 
-export async function createPixSicrediPublic(
-  input: PixPublicInput,
-): Promise<
+export function pixErroTemporario(message: string): boolean {
+  const t = message
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+  return (
+    t.includes('nao esta disponivel') ||
+    t.includes('janela de funcionamento') ||
+    t.includes('em manutencao') ||
+    t.includes('service unavailable')
+  )
+}
+
+type PixPublicCreateResult =
   | { ok: true; cobranca: PixCobrancaResumo }
   | { ok: false; error: string; configured?: boolean }
-> {
+
+const createInflight = new Map<string, Promise<PixPublicCreateResult>>()
+
+export async function createPixSicrediPublic(
+  input: PixPublicInput,
+): Promise<PixPublicCreateResult> {
+  const key = pixPublicPaymentKey(input)
+  const pending = createInflight.get(key)
+  if (pending) return pending
+  const promise = requestPixSicrediPublic(input).finally(() => {
+    createInflight.delete(key)
+  })
+  createInflight.set(key, promise)
+  return promise
+}
+
+async function requestPixSicrediPublic(
+  input: PixPublicInput,
+): Promise<PixPublicCreateResult> {
   const body = isEventoInput(input)
     ? {
         action: 'create_public_evento',

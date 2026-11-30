@@ -662,9 +662,88 @@ function assertPemPair(cert: string, key: string) {
 }
 
 const tokenCache = new Map<string, { value: string; expiresAt: number }>()
+const tokenInflight = new Map<string, Promise<string>>()
+const webhookFreshUntil = new Map<string, number>()
+
+function tokenCacheKey(cfg: SicrediConfig): string {
+  return `${cfg.source}|${cfg.clientId}|${cfg.baseUrl}|${oauthScope()}`
+}
+
+/** 502/503/504 e a mensagem de “janela” do gateway Sicredi são intermitentes. */
+function isTransientSicrediFailure(status: number, message: string): boolean {
+  if (status === 408 || status === 429 || status === 502 || status === 503 || status === 504) {
+    return true
+  }
+  const t = message
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+  return (
+    t.includes('nao esta disponivel') ||
+    t.includes('janela de funcionamento') ||
+    t.includes('em manutencao') ||
+    t.includes('service unavailable') ||
+    t.includes('gateway timeout')
+  )
+}
+
+function sicrediHttpError(
+  status: number,
+  data: Record<string, unknown>,
+  raw: string,
+  fallback: string,
+): Error {
+  const detail = String(data?.detail || data?.mensagem || data?.title || '').trim()
+  const fromRaw = raw.replace(/\s+/g, ' ').trim().slice(0, 300)
+  const message =
+    detail || (fromRaw && !fromRaw.startsWith('<') ? fromRaw : '') || fallback
+  const err = new Error(message) as Error & { status?: number }
+  err.status = status
+  return err
+}
+
+async function withSicrediRetry<T>(run: () => Promise<T>): Promise<T> {
+  const waits = [700, 1600]
+  let last: unknown
+  for (let attempt = 0; attempt <= waits.length; attempt++) {
+    try {
+      return await run()
+    } catch (e) {
+      last = e
+      const message = e instanceof Error ? e.message : String(e)
+      const status =
+        e && typeof e === 'object' && 'status' in e
+          ? Number((e as { status?: number }).status)
+          : 0
+      if (
+        attempt === waits.length ||
+        !isTransientSicrediFailure(Number.isFinite(status) ? status : 0, message)
+      ) {
+        throw e
+      }
+      await new Promise((resolve) => setTimeout(resolve, waits[attempt]))
+    }
+  }
+  throw last
+}
 
 async function getAccessToken(cfg: SicrediConfig): Promise<string> {
-  const cacheKey = `${cfg.source}|${cfg.clientId}|${cfg.baseUrl}|${oauthScope()}`
+  const cacheKey = tokenCacheKey(cfg)
+  const cached = tokenCache.get(cacheKey)
+  if (cached && cached.expiresAt > Date.now() + 30_000) {
+    return cached.value
+  }
+  const pending = tokenInflight.get(cacheKey)
+  if (pending) return pending
+  const promise = withSicrediRetry(() => requestAccessToken(cfg)).finally(() => {
+    tokenInflight.delete(cacheKey)
+  })
+  tokenInflight.set(cacheKey, promise)
+  return promise
+}
+
+async function requestAccessToken(cfg: SicrediConfig): Promise<string> {
+  const cacheKey = tokenCacheKey(cfg)
   const now = Date.now()
   const cached = tokenCache.get(cacheKey)
   if (cached && cached.expiresAt > now + 30_000) {
@@ -745,11 +824,13 @@ async function getAccessToken(cfg: SicrediConfig): Promise<string> {
           '',
       ).trim()
       const hint = oauthErrorHint(res.status, cfg.baseUrl, raw)
-      throw new Error(detail && !isAccessDeniedHtml(detail) ? `${hint} Detalhe: ${detail}` : hint)
+      const message =
+        detail && !isAccessDeniedHtml(detail) ? `${hint} Detalhe: ${detail}` : hint
+      throw sicrediHttpError(res.status, data, raw, message)
     }
 
     const hint = oauthErrorHint(lastStatus || 403, cfg.baseUrl, lastRaw)
-    throw new Error(hint)
+    throw sicrediHttpError(lastStatus || 403, {}, lastRaw, hint)
   } finally {
     client.close()
   }
@@ -806,6 +887,9 @@ async function ensureSicrediWebhook(cfg: SicrediConfig): Promise<void> {
   const webhookUrl = webhookPublicUrl()
   if (!webhookUrl.startsWith('https://')) return
 
+  const freshKey = `${cfg.source}|${cfg.chave}|${cfg.baseUrl}`
+  if ((webhookFreshUntil.get(freshKey) ?? 0) > Date.now()) return
+
   const token = await getAccessToken(cfg)
   const client = createMtlsClient(cfg)
   try {
@@ -822,7 +906,9 @@ async function ensureSicrediWebhook(cfg: SicrediConfig): Promise<void> {
         client,
       },
     )
-    if (!res.ok) {
+    if (res.ok) {
+      webhookFreshUntil.set(freshKey, Date.now() + 30 * 60 * 1000)
+    } else {
       const raw = await res.text().catch(() => '')
       console.error(
         'ensureSicrediWebhook falhou',
@@ -990,9 +1076,25 @@ async function createCob(
     expiracao?: number
   },
 ) {
-  // Garante escuta do Sicredi (não bloqueia a cobrança se falhar).
-  void ensureSicrediWebhook(cfg).catch(() => undefined)
+  // Antes, e no máximo a cada 30 min: em paralelo com o PUT o gateway
+  // Sicredi responde "serviço não está disponível".
+  try {
+    await ensureSicrediWebhook(cfg)
+  } catch (e) {
+    console.error('ensureSicrediWebhook', cfg.source, e)
+  }
+  return withSicrediRetry(() => createCobOnce(cfg, input))
+}
 
+async function createCobOnce(
+  cfg: SicrediConfig,
+  input: {
+    valor: number
+    descricao: string
+    txid: string
+    expiracao?: number
+  },
+) {
   const token = await getAccessToken(cfg)
   const client = createMtlsClient(cfg)
   try {
@@ -1024,15 +1126,19 @@ async function createCob(
       },
     )
 
-    let data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    const raw = await res.text()
+    let data: Record<string, unknown> = {}
+    try {
+      data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    } catch {
+      /* corpo não-JSON */
+    }
     if (!res.ok) {
-      throw new Error(
-        String(
-          data?.detail ||
-            data?.mensagem ||
-            data?.title ||
-            `Falha ao criar cobrança PIX (${res.status}).`,
-        ),
+      throw sicrediHttpError(
+        res.status,
+        data,
+        raw,
+        `Falha ao criar cobrança PIX (${res.status}).`,
       )
     }
 
@@ -1140,13 +1246,19 @@ async function getCob(cfg: SicrediConfig, txid: string) {
       },
       client,
     })
-    const data = await res.json().catch(() => ({}))
+    const raw = await res.text()
+    let data: Record<string, unknown> = {}
+    try {
+      data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    } catch {
+      /* corpo não-JSON */
+    }
     if (!res.ok) {
-      throw new Error(
-        data?.detail ||
-          data?.mensagem ||
-          data?.title ||
-          `Falha ao consultar cobrança PIX (${res.status}).`,
+      throw sicrediHttpError(
+        res.status,
+        data,
+        raw,
+        `Falha ao consultar cobrança PIX (${res.status}).`,
       )
     }
     return data as {
