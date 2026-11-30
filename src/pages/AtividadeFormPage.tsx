@@ -43,6 +43,9 @@ const emptyForm = {
   descricao: '',
   local: '',
   data_atividade: '',
+  data_fim: '',
+  hora_inicio: '',
+  hora_fim: '',
   valor: '0,00',
   valor_grupo: '0,00',
   valor_grupo_tipo: 'por_jovem' as ValorGrupoTipo,
@@ -209,7 +212,7 @@ export function AtividadeFormPage() {
       const { data, error: loadError } = await supabase
         .from('atividades')
         .select(
-          'atividade_id, ramo, secao, patrulha_matilha, descricao, local, valor, data_atividade, valor_grupo, valor_grupo_tipo, encerrado_em, repasse_grupo, repasse_jovens, repasse_base, repasse_despesa_id, receita_tipo_id, tem_transporte',
+          'atividade_id, ramo, secao, patrulha_matilha, descricao, local, valor, data_atividade, data_fim, hora_inicio, hora_fim, valor_grupo, valor_grupo_tipo, encerrado_em, repasse_grupo, repasse_jovens, repasse_base, repasse_despesa_id, receita_tipo_id, tem_transporte',
         )
         .eq('atividade_id', Number(id))
         .eq('empresa_id', empresaId)
@@ -237,6 +240,11 @@ export function AtividadeFormPage() {
         data_atividade: data.data_atividade
           ? String(data.data_atividade).slice(0, 10)
           : '',
+        data_fim: data.data_fim ? String(data.data_fim).slice(0, 10) : '',
+        hora_inicio: data.hora_inicio
+          ? String(data.hora_inicio).slice(0, 5)
+          : '',
+        hora_fim: data.hora_fim ? String(data.hora_fim).slice(0, 5) : '',
         valor: formatMoneyInput(Number(data.valor ?? 0)),
         valor_grupo: formatMoneyInput(Number(data.valor_grupo ?? 0)),
         valor_grupo_tipo: isValorGrupoTipo(data.valor_grupo_tipo)
@@ -418,6 +426,28 @@ export function AtividadeFormPage() {
       setError('Informe a descrição da atividade.')
       return
     }
+    if ((form.data_fim || form.hora_inicio || form.hora_fim) && !form.data_atividade) {
+      setError('Informe a data de início da atividade.')
+      return
+    }
+    if (
+      form.data_atividade &&
+      form.data_fim &&
+      form.data_fim < form.data_atividade
+    ) {
+      setError('A data fim não pode ser anterior à data início.')
+      return
+    }
+    const mesmoDia = !form.data_fim || form.data_fim === form.data_atividade
+    if (
+      mesmoDia &&
+      form.hora_inicio &&
+      form.hora_fim &&
+      form.hora_fim < form.hora_inicio
+    ) {
+      setError('A hora fim não pode ser anterior à hora início no mesmo dia.')
+      return
+    }
     const tipoReceita =
       form.receita_tipo_id || tipoReceitaParam
     if (!tipoReceita) {
@@ -447,6 +477,9 @@ export function AtividadeFormPage() {
       descricao: form.descricao.trim(),
       local: form.local.trim() || null,
       data_atividade: form.data_atividade || null,
+      data_fim: form.data_fim || null,
+      hora_inicio: form.hora_inicio || null,
+      hora_fim: form.hora_fim || null,
       valor: parseMoneyInput(form.valor),
       valor_grupo: parseMoneyInput(form.valor_grupo),
       valor_grupo_tipo: form.valor_grupo_tipo,
@@ -729,7 +762,7 @@ export function AtividadeFormPage() {
             />
 
             <div className="field">
-              <label htmlFor="data_atividade">Data da atividade</label>
+              <label htmlFor="data_atividade">Data início</label>
               <input
                 id="data_atividade"
                 className="input"
@@ -738,9 +771,43 @@ export function AtividadeFormPage() {
                 onChange={(e) => update('data_atividade', e.target.value)}
                 disabled={!canWrite || encerrado}
               />
-              <span className="field-hint">
-                Aparece no calendário do grupo nesta data.
-              </span>
+            </div>
+
+            <div className="field">
+              <label htmlFor="data_fim">Data fim</label>
+              <input
+                id="data_fim"
+                className="input"
+                type="date"
+                value={form.data_fim}
+                min={form.data_atividade || undefined}
+                onChange={(e) => update('data_fim', e.target.value)}
+                disabled={!canWrite || encerrado}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="hora_inicio">Hora início</label>
+              <input
+                id="hora_inicio"
+                className="input"
+                type="time"
+                value={form.hora_inicio}
+                onChange={(e) => update('hora_inicio', e.target.value)}
+                disabled={!canWrite || encerrado}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="hora_fim">Hora fim</label>
+              <input
+                id="hora_fim"
+                className="input"
+                type="time"
+                value={form.hora_fim}
+                onChange={(e) => update('hora_fim', e.target.value)}
+                disabled={!canWrite || encerrado}
+              />
             </div>
 
             <div className="field">

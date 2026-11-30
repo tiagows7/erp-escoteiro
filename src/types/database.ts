@@ -232,7 +232,11 @@ export type Atividade = {
   descricao: string
   local: string | null
   valor: number
+  /** Data de início. */
   data_atividade: string | null
+  data_fim?: string | null
+  hora_inicio?: string | null
+  hora_fim?: string | null
   valor_grupo?: number | null
   valor_grupo_tipo?: 'percentual' | 'por_jovem' | null
   encerrado_em?: string | null

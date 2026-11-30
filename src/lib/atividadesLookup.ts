@@ -11,6 +11,41 @@ export type AtividadeLookup = {
   valor: number
 }
 
+function dataBr(value: string | null | undefined): string {
+  const iso = String(value ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return ''
+  const [y, m, d] = iso.split('-')
+  return `${d}/${m}/${y}`
+}
+
+function horaCurta(value: string | null | undefined): string {
+  const hora = String(value ?? '').slice(0, 5)
+  return /^\d{2}:\d{2}$/.test(hora) ? hora : ''
+}
+
+/** Texto do período para lista e impressão. */
+export function formatPeriodoAtividade(row: {
+  data_atividade?: string | null
+  data_fim?: string | null
+  hora_inicio?: string | null
+  hora_fim?: string | null
+}): string {
+  const inicio = dataBr(row.data_atividade)
+  if (!inicio) return '—'
+  const fimIso = String(row.data_fim ?? '').slice(0, 10)
+  const inicioIso = String(row.data_atividade ?? '').slice(0, 10)
+  const fim = fimIso && fimIso !== inicioIso ? dataBr(row.data_fim) : ''
+  const horaInicio = horaCurta(row.hora_inicio)
+  const horaFim = horaCurta(row.hora_fim)
+  if (fim) {
+    return `${inicio}${horaInicio ? ` ${horaInicio}` : ''} – ${fim}${horaFim ? ` ${horaFim}` : ''}`
+  }
+  if (horaInicio || horaFim) {
+    return `${inicio} ${horaInicio || '—'}${horaFim ? `–${horaFim}` : ''}`
+  }
+  return inicio
+}
+
 export function atividadeLabel(a: AtividadeLookup): string {
   const local = a.local?.trim()
   return local ? `${a.descricao} — ${local}` : a.descricao

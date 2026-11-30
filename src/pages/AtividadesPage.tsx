@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { AddIcon } from '@/components/AddIcon'
 import { AlertMessage } from '@/components/AlertMessage'
 import { useFlashSuccess } from '@/hooks/useFlashSuccess'
+import { formatPeriodoAtividade } from '@/lib/atividadesLookup'
 import { formatMoney } from '@/lib/despesas'
 import { isAssociadoLogin, staffRamoScope } from '@/lib/roles'
 import {
@@ -83,7 +84,7 @@ export function AtividadesPage() {
         let query = supabase
           .from('atividades')
           .select(
-            'atividade_id, empresa_id, ramo, secao, patrulha_matilha, descricao, local, valor, data_atividade, created_at',
+            'atividade_id, empresa_id, ramo, secao, patrulha_matilha, descricao, local, valor, data_atividade, data_fim, hora_inicio, hora_fim, created_at',
           )
           .eq('empresa_id', empresaId)
           .order('created_at', { ascending: false })
@@ -246,7 +247,7 @@ export function AtividadesPage() {
               <thead>
                 <tr>
                   <th></th>
-                  <th>Data</th>
+                  <th>Período</th>
                   <th>Descrição</th>
                   <th>Ramo</th>
                   <th>Seção</th>
@@ -276,13 +277,7 @@ export function AtividadesPage() {
                         </Link>
                       </div>
                     </td>
-                    <td>
-                      {row.data_atividade
-                        ? new Date(
-                            `${row.data_atividade.slice(0, 10)}T12:00:00`,
-                          ).toLocaleDateString('pt-BR')
-                        : '—'}
-                    </td>
+                    <td>{formatPeriodoAtividade(row)}</td>
                     <td>{row.descricao}</td>
                     <td>
                       {row.ramo == null && row.secao == null

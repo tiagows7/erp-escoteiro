@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useToast } from '@/contexts/ToastContext'
+import { formatPeriodoAtividade } from '@/lib/atividadesLookup'
 import { formatMoney } from '@/lib/despesas'
 import { registrarPagamentoAtividade } from '@/lib/atividadePagamento'
 import {
@@ -125,7 +126,7 @@ export function StaffAtividadesPanel({
     let ativQuery = supabase
       .from('atividades')
       .select(
-        'atividade_id, empresa_id, ramo, secao, patrulha_matilha, descricao, local, valor, data_atividade, tem_transporte, created_at',
+        'atividade_id, empresa_id, ramo, secao, patrulha_matilha, descricao, local, valor, data_atividade, data_fim, hora_inicio, hora_fim, tem_transporte, created_at',
       )
       .eq('empresa_id', empresaId)
       .order('created_at', { ascending: false })
@@ -610,11 +611,7 @@ export function StaffAtividadesPanel({
         <p>
           {transporteLista.length} pessoa(s)
           {transporteItem.data_atividade
-            ? ` · ${String(transporteItem.data_atividade)
-                .slice(0, 10)
-                .split('-')
-                .reverse()
-                .join('/')}`
+            ? ` · ${formatPeriodoAtividade(transporteItem)}`
             : ''}
         </p>
         <table>
