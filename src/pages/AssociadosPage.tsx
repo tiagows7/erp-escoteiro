@@ -676,6 +676,31 @@ export function AssociadosPage() {
                 : ''}{' '}
               (de {importResult.total} linha(s)).
             </p>
+            {importResult.novos.length ? (
+              <>
+                <p style={{ margin: '0.75rem 0 0.35rem' }}>
+                  Novos associados incluídos ({importResult.novos.length}):
+                </p>
+                <ul
+                  style={{
+                    margin: 0,
+                    paddingLeft: '1.1rem',
+                    maxHeight: '16rem',
+                    overflow: 'auto',
+                  }}
+                >
+                  {[...importResult.novos]
+                    .sort((a, b) =>
+                      a.nome.localeCompare(b.nome, 'pt-BR'),
+                    )
+                    .map((item) => (
+                      <li key={`${item.registro}-${item.nome}`}>
+                        {item.registro} — {item.nome}
+                      </li>
+                    ))}
+                </ul>
+              </>
+            ) : null}
             {importResult.userErrors.length ? (
               <ul style={{ margin: '0.5rem 0 0', paddingLeft: '1.1rem' }}>
                 {importResult.userErrors.map((item) => (

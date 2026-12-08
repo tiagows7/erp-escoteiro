@@ -17,6 +17,7 @@ export type ImportAssociadosResult = {
   usersFailed: number
   failed: { nome: string; motivo: string }[]
   userErrors: { nome: string; motivo: string }[]
+  novos: { nome: string; registro: number }[]
 }
 
 function cellStr(value: Cell): string {
@@ -427,6 +428,7 @@ export async function importAssociadosFromPaxtuExcel(
     usersFailed: 0,
     failed: [],
     userErrors: [],
+    novos: [],
   }
 
   const { data: existentesRows, error: existentesError } = await client
@@ -594,6 +596,7 @@ export async function importAssociadosFromPaxtuExcel(
         .single()
       if (error) throw new Error(error.message)
       result.inserted += 1
+      result.novos.push({ nome: nome || 'Sem nome', registro: reg.registro })
       const newId = Number(inserted?.associado_id)
       if (Number.isFinite(newId) && newId > 0) {
         existentesByRegistro.set(reg.registro, newId)
