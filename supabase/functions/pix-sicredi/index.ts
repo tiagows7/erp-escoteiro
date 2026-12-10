@@ -868,6 +868,38 @@ function todayISO(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
+/** Segundos até 23:59:59 de Brasília no vencimento mais distante. */
+function expiracaoAteVencimento(vencimentos: string[]): number {
+  const datas = vencimentos
+    .map((value) => String(value ?? '').slice(0, 10))
+    .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value))
+    .sort()
+  const fim = datas[datas.length - 1]
+  if (!fim) return 86400 * 2
+  const limiteMs = new Date(`${fim}T23:59:59-03:00`).getTime()
+  const segundos = Math.floor((limiteMs - Date.now()) / 1000)
+  if (segundos < 15 * 60) return 86400 * 2
+  return segundos
+}
+
+function cobrancaPixAindaValida(row: {
+  created_at?: string | null
+  raw_create?: unknown
+}): boolean {
+  const raw = row.raw_create as {
+    calendario?: { criacao?: string; expiracao?: number }
+  } | null
+  const criacao = raw?.calendario?.criacao
+  const expiracao = Number(raw?.calendario?.expiracao)
+  if (criacao && Number.isFinite(expiracao) && expiracao > 0) {
+    const fim = new Date(criacao).getTime() + expiracao * 1000
+    return fim > Date.now() + 60_000
+  }
+  const created = new Date(String(row.created_at ?? '')).getTime()
+  if (!Number.isFinite(created)) return false
+  return created + 47 * 60 * 60 * 1000 > Date.now()
+}
+
 function truncate(text: string, max: number): string {
   const t = text.trim()
   return t.length <= max ? t : t.slice(0, max)
@@ -1086,7 +1118,7 @@ async function createCob(
     valor: number
     descricao: string
     txid: string
-    /** Segundos até expirar (padrão 1h; e-mail usa 48h). */
+    /** Segundos até expirar (padrão 1h; mensalidade vai até o vencimento). */
     expiracao?: number
   },
 ) {
@@ -1116,7 +1148,7 @@ async function createCobOnce(
   try {
     const expiracao =
       Number.isFinite(input.expiracao) && (input.expiracao as number) > 0
-        ? Math.min(Math.floor(input.expiracao as number), 86400 * 3)
+        ? Math.min(Math.floor(input.expiracao as number), 86400 * 45)
         : 3600
     const payload = {
       calendario: { expiracao },
@@ -2350,7 +2382,7 @@ Deno.serve(async (req) => {
         const { data: existentes } = await admin
           .from('pix_cobrancas')
           .select(
-            'id, txid, status, valor, pix_copia_e_cola, link_token, receita_ids, created_at, baixado_em',
+            'id, txid, status, valor, pix_copia_e_cola, link_token, receita_ids, created_at, baixado_em, raw_create',
           )
           .eq('empresa_id', empresaId)
           .eq('associado_id', associadoId)
@@ -2359,7 +2391,7 @@ Deno.serve(async (req) => {
           .not('pix_copia_e_cola', 'is', null)
           .gte(
             'created_at',
-            new Date(Date.now() - 47 * 60 * 60 * 1000).toISOString(),
+            new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString(),
           )
           .order('created_at', { ascending: false })
           .limit(20)
@@ -2370,7 +2402,8 @@ Deno.serve(async (req) => {
             .filter((n) => n > 0)
             .sort((a, b) => a - b)
           if (ids.length !== idsSorted.length) return false
-          return ids.every((id, i) => id === idsSorted[i])
+          if (!ids.every((id, i) => id === idsSorted[i])) return false
+          return cobrancaPixAindaValida(row)
         })
         if (reuse?.pix_copia_e_cola) {
           let token = reuse.link_token as string | null
@@ -2397,7 +2430,9 @@ Deno.serve(async (req) => {
 
         const { data: receitas, error: recErr } = await admin
           .from('receitas')
-          .select('receita_id, receita_saldo, empresa_id, associado_id')
+          .select(
+            'receita_id, receita_saldo, receita_vencimento, empresa_id, associado_id',
+          )
           .eq('empresa_id', empresaId)
           .in('receita_id', idsSorted)
         if (recErr || (receitas ?? []).length !== idsSorted.length) {
@@ -2439,7 +2474,11 @@ Deno.serve(async (req) => {
             valor,
             descricao: truncate(descricao, 140),
             txid,
-            expiracao: 86400 * 2,
+            expiracao: expiracaoAteVencimento(
+              (receitas ?? []).map((row) =>
+                String(row.receita_vencimento ?? ''),
+              ),
+            ),
           })
           const linkToken = crypto.randomUUID()
           const { data: row, error: insertError } = await admin
